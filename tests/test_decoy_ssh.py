@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from cerberus.api import create_app
 from cerberus.db import make_engine, make_session_factory
 from cerberus.decoy_ssh import MAX_TRIES, DecoySSHServer, Reporter, serve
-from cerberus.models import BlockedIP, Incident
+from cerberus.models import BlockedIP
 
 KEY = "cle-de-test-0123456789"
 
