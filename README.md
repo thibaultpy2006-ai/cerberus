@@ -2,125 +2,125 @@
 
 [![tests](https://github.com/thibaultpy2006-ai/cerberus/actions/workflows/tests.yml/badge.svg)](https://github.com/thibaultpy2006-ai/cerberus/actions/workflows/tests.yml)
 
-Framework de **tromperie défensive et de réponse automatisée** : de faux services (leurres) détectent un attaquant, un score explicable évalue sa dangerosité, et un moteur de réponse le bloque, avec des garde-fous.
+A **defensive deception and automated response** framework: fake services (decoys) detect an attacker, an explainable score rates how dangerous they are, and a response engine blocks them, behind guardrails.
 
-> Projet d'apprentissage en cybersécurité défensive (SOC / Blue Team). Ce n'est pas un produit de production : voir [Limites connues](#limites-connues).
+> A learning project in defensive security (SOC / Blue Team). It is not a production product: see [Known limitations](#known-limitations).
 
-## Pourquoi des leurres ?
+## Why decoys?
 
-Aucun utilisateur légitime n'a de raison de toucher un faux service. Toute interaction est donc un signal : très peu d'alertes, mais presque toutes pertinentes. Cerberus enchaîne ensuite le tri et la réaction, comme le fait un SOC.
+No legitimate user has any reason to touch a fake service. Every interaction is therefore a signal: very few alerts, but almost all of them relevant. Cerberus then chains triage and response, the way a SOC does.
 
+```text
+   DETECT                  DECIDE                    ACT
+┌────────────┐        ┌─────────────────┐        ┌──────────────────┐
+│ SSH decoy  │ ─────▶ │ Score 0-100     │ ─────▶ │ SOAR engine      │
+│ (asyncssh) │ events │ 4 criteria,     │ score  │ allowlist        │
+└────────────┘        │ reasons +       │ ≥ 50   │ 1 h block        │
+      │               │ MITRE ATT&CK    │        │ nftables         │
+      ▼               └─────────────────┘        └──────────────────┘
+FastAPI API ──▶ SQLite (Decoys · Events · Incidents · BlockedIPs)
 ```
-   DÉTECTER                 DÉCIDER                  AGIR
- ┌────────────┐         ┌───────────────┐        ┌────────────────┐
- │ Leurre SSH │ ──────▶ │ Scoring 0-100 │ ─────▶ │ Moteur SOAR    │
- │ (asyncssh) │ événe-  │ 4 critères,   │ score  │ liste blanche  │
- └────────────┘ ments   │ raisons +     │ ≥ 50   │ blocage 1 h    │
-        │               │ MITRE ATT&CK  │        │ nftables       │
-        ▼               └───────────────┘        └────────────────┘
-   API FastAPI  ──▶  SQLite (Decoys · Events · Incidents · BlockedIPs)
-```
 
-## Démarrage rapide
+## Quick start
 
 ```bash
 python3 -m venv venv && venv/bin/pip install -r requirements.txt
-venv/bin/pytest                                   # 58 tests
+venv/bin/pytest   # 58 tests
 
-# API (mode SIMULATION par défaut : rien n'est bloqué pour de vrai)
-export CERBERUS_API_KEY="une-cle-d-au-moins-16-caracteres"
+# API (SIMULATION mode by default: nothing is actually blocked)
+export CERBERUS_API_KEY="a-key-of-at-least-16-characters"
 venv/bin/uvicorn cerberus.main:app --port 8000
 
-# Leurre SSH, dans un autre terminal (écoute sur 127.0.0.1:2222 par défaut)
+# SSH decoy, in another terminal (listens on 127.0.0.1:2222 by default)
 venv/bin/python -m cerberus.decoy_ssh
 ```
 
-Le code de l'application ne contient aucune clé codée en dur et l'API refuse de démarrer sans clé de 16 caractères minimum. Seul le script de démo utilise une clé jetable, dans son réseau isolé.
+The application code contains no hard-coded key, and the API refuses to start without a key of at least 16 characters. Only the demo script uses a throwaway key, inside its isolated network.
 
-## Démo de bout en bout avec le vrai nftables
+## End-to-end demo with real nftables
 
 ```bash
-bash demo/enforce_demo.sh        # détecte le venv/ ; sinon : PY=/chemin/python bash demo/enforce_demo.sh
+bash demo/enforce_demo.sh   # detects venv/; otherwise: PY=/path/to/python bash demo/enforce_demo.sh
 ```
 
-Le script crée un **espace de noms réseau jetable** (`unshare -Urn`, sans droits root) : les règles nftables n'affectent pas la machine et disparaissent à la fin. Résultat observé :
+The script creates a **throwaway network namespace** (`unshare -Urn`, no root needed): the nftables rules do not affect the host and disappear at the end. Observed result:
 
-| Étape | Résultat |
+| Step | Result |
 |---|---|
-| Force brute SSH depuis une IP non protégée | 15 tentatives refusées par le leurre, puis **silence** (paquets jetés) à la 16ᵉ |
-| Pare-feu | `{ 10.99.0.2 timeout 12s ... }` dans le vrai set nftables |
-| Même attaque depuis une IP en liste blanche | 40 tentatives, score 50 (high), **jamais bloquée** |
-| Après expiration | le noyau retire l'entrée seul ; l'IP est de nouveau servie |
+| SSH brute force from an unprotected IP | 15 attempts refused by the decoy, then **silence** (packets dropped) on the 16th |
+| Firewall | `{ 10.99.0.2 timeout 12s ... }` in the real nftables set |
+| Same attack from an allowlisted IP | 40 attempts, score 50 (high), **never blocked** |
+| After expiry | the kernel removes the entry on its own; the IP is served again |
 
-Prérequis : Linux, `nft`, `ip`, et les espaces de noms utilisateur non privilégiés. Vérifié sur un noyau 6.8, nftables 1.0.2, Python 3.10. **Non vérifié sur WSL2 ni sur une vraie carte réseau** (le trafic de la démo passe par l'interface de bouclage).
+Requirements: Linux, `nft`, `ip`, and unprivileged user namespaces. Verified on kernel 6.8, nftables 1.0.2, Python 3.10. **Not verified on WSL2 or on a real network card** (demo traffic goes through the loopback interface).
 
 ## Scoring
 
-Des règles, pas du machine learning : chaque point a une raison lisible (renvoyée par l'API).
+Rules, not machine learning: every point comes with a readable reason (returned by the API).
 
-| Critère | Points |
+| Criterion | Points |
 |---|---|
-| Gravité de l'action la plus grave | scan 5 · connect 8 · login_attempt 25 · command 30 |
-| Répétition (5 min) | ≥3 évts : 6 · ≥5 : 12 · ≥10 : 20 · ≥30 : 25 |
-| Diversité des leurres touchés | 2 : 10 · 3 ou plus : 20 |
-| Contenu suspect (par famille) | 12 par famille, max 25 |
+| Severity of the most serious action | scan 5 · connect 8 · login_attempt 25 · command 30 |
+| Repetition (5 min) | ≥3 events: 6 · ≥5: 12 · ≥10: 20 · ≥30: 25 |
+| Number of different decoys touched | 2: 10 · 3 or more: 20 |
+| Suspicious content (per family) | 12 per family, max 25 |
 
-Niveaux : `low` < 30 ≤ `medium` < 50 ≤ `high`. Blocage à partir de `high`. Une force brute modérée (12 tentatives en 5 min) donne 45 ; soutenue (≥30) elle atteint 50. Tous les réglages sont en tête de `cerberus/scoring.py`.
+Levels: `low` < 30 ≤ `medium` < 50 ≤ `high`. Blocking starts at `high`. A moderate brute force (12 attempts in 5 min) scores 45; a sustained one (≥30) reaches 50. All settings are at the top of `cerberus/scoring.py`.
 
-Chaque incident est annoté avec les **techniques MITRE ATT&CK tentées** (T1110 Brute Force, T1046, T1105, etc., avec lien) ; cette annotation n'influence pas le score.
+Each incident is annotated with the **attempted MITRE ATT&CK techniques** (T1110 Brute Force, T1046, T1105, etc., with links); this annotation does not affect the score.
 
 ## API
 
-Toutes les routes sauf `/health` exigent l'en-tête `X-API-Key`.
+Every route except `/health` requires the `X-API-Key` header.
 
-| Route | Rôle |
+| Route | Purpose |
 |---|---|
-| `POST /decoys` | enregistrer un leurre |
-| `POST /events` | recevoir un événement (valide, rattache à l'incident de l'IP, rescore, décide) |
-| `GET /incidents` | incidents avec score, niveau, raisons, techniques ATT&CK |
-| `GET /blocked` | blocages actifs (ou tous avec `?active_only=false`) |
-| `POST /blocked/{id}/release` | levée manuelle par l'analyste |
+| `POST /decoys` | register a decoy |
+| `POST /events` | receive an event (validate, attach to the IP's incident, rescore, decide) |
+| `GET /incidents` | incidents with score, level, reasons, ATT&CK techniques |
+| `GET /blocked` | active blocks (or all of them with `?active_only=false`) |
+| `POST /blocked/{id}/release` | manual release by the analyst |
 
-## Garde-fous du blocage automatique
+## Automatic blocking guardrails
 
-- **Simulation par défaut** : le moteur journalise « j'aurais bloqué X ». Le mode réel exige `CERBERUS_MODE=enforce`.
-- **Liste blanche obligatoire en mode réel** (`CERBERUS_WHITELIST`) ; le loopback est toujours protégé. Les adresses IPv6 « mappées » (`::ffff:a.b.c.d`) ne contournent pas la liste.
-- **Blocage temporaire** (1 h par défaut), expiré **par le noyau** (timeout nftables) même si l'application plante.
-- **Un blocage actif par IP et un incident ouvert par IP**, garantis par des index uniques en base (pas seulement par le code).
-- **Pas de shell** : les commandes `nft` sont lancées avec une liste d'arguments, l'IP est revalidée juste avant.
-- **Entrées non fiables** : actions limitées à une liste fermée, payload tronqué à 4096 caractères, IP normalisée, clé d'API comparée en temps constant.
-- Si le pare-feu échoue, l'IP n'est **pas** marquée « bloquée » dans la base.
+- **Simulation by default**: the engine logs "I would have blocked X". Real mode requires `CERBERUS_MODE=enforce`.
+- **Allowlist mandatory in real mode** (`CERBERUS_WHITELIST`); loopback is always protected. IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`) cannot bypass the list.
+- **Temporary blocks** (1 h by default), expired **by the kernel** (nftables timeout) even if the application crashes.
+- **One active block per IP and one open incident per IP**, enforced by unique indexes in the database (not only by code).
+- **No shell**: `nft` commands are run with an argument list, and the IP is revalidated right before.
+- **Untrusted input**: actions restricted to a closed list, payload truncated to 4096 characters, IP normalised, API key compared in constant time.
+- If the firewall call fails, the IP is **not** marked as blocked in the database.
 
-## Limites connues
+## Known limitations
 
-- **Pas de vraie validation sur WSL2/Kali ni sur une interface réseau physique** (voir la démo).
-- **Pas de mémoire de récidive** : après expiration, un attaquant qui revient repart d'un incident neuf (score à zéro).
-- **Détection par mots-clés, contournable** (encodage, obfuscation). Elle attrape les attaquants bruyants et les bots, pas les discrets.
-- **ATT&CK est une heuristique** : un leurre voit des *tentatives*, pas des compromissions. Les identifiants ont été vérifiés le 2026-11-23 ; ATT&CK évolue.
-- **Le leurre SSH est à faible interaction** : il refuse tout login, il n'observe donc ni commandes ni charges utiles (les familles de contenu sont testées sur le moteur de scoring, pas encore alimentées par un leurre qui accepterait une session).
-- **Seuils calibrés à la main**, sans trafic réel prolongé. Les seuils de blocage sont à ajuster sur de vraies données.
-- SQLite, un seul processus, **pas de migrations de schéma**, pas d'authentification par utilisateur, pas de chiffrement du trafic entre leurre et API (à placer derrière TLS).
-- Pas de Dockerfile pour l'instant.
+- **No real validation on WSL2/Kali or on a physical network interface** (see the demo).
+- **No repeat-offender memory**: after expiry, a returning attacker starts a fresh incident (score back to zero).
+- **Keyword-based detection, easy to evade** (encoding, obfuscation). It catches noisy attackers and bots, not stealthy ones.
+- **ATT&CK mapping is a heuristic**: a decoy sees *attempts*, not compromises. Technique IDs were checked on 2026-11-23; ATT&CK evolves.
+- **The SSH decoy is low-interaction**: it refuses every login, so it never sees commands or payloads (content families are tested on the scoring engine, not yet fed by a decoy that would accept a session).
+- **Thresholds tuned by hand**, without sustained real traffic. Blocking thresholds need adjusting on real data.
+- SQLite, single process, **no schema migrations**, no per-user authentication, no encryption between decoy and API (put it behind TLS).
+- No Dockerfile yet.
 
-## Ce que ce projet n'est pas
+## What this project is not
 
-Un honeypot comme Cowrie, OpenCanary ou T-Pot, ou la réponse active de Wazuh, existent déjà et sont plus complets. Cerberus reconstruit la chaîne complète (détection → tri → réponse) pour la comprendre de bout en bout.
+Honeypots such as Cowrie, OpenCanary or T-Pot, or Wazuh's active response, already exist and are more complete. Cerberus rebuilds the whole chain (detection → triage → response) to understand it end to end.
 
-## Feuille de route
+## Roadmap
 
-- Mémoire de récidive, leurre HTTP, leurre SSH à interaction moyenne
-- Alertes WebSocket et tableau de bord
+- Repeat-offender memory, HTTP decoy, medium-interaction SSH decoy
+- WebSocket alerts and a dashboard
 - Dockerfile, migrations (Alembic)
-- Validation sur interface réseau réelle
+- Validation on a real network interface
 
-## Transparence
+## Transparency
 
-Ce projet a été conçu et validé module par module avec l'aide d'un assistant IA (Claude). Chaque module est accompagné de tests ; les choix de conception et leurs compromis sont documentés dans le code.
+This project was designed and validated module by module with the help of an AI assistant (Claude). Every module comes with tests; design choices and their trade-offs are documented in the code.
 
-## Usage responsable
+## Responsible use
 
-À déployer uniquement sur des systèmes dont vous êtes propriétaire ou responsable. Ne pas exposer le leurre sur un réseau sans l'avoir décidé explicitement (`CERBERUS_DECOY_BIND`). Le blocage réel peut vous couper vous-même : renseignez la liste blanche.
+Deploy only on systems you own or are responsible for. Do not expose the decoy on a network without deciding so explicitly (`CERBERUS_DECOY_BIND`). Real blocking can lock you out: fill in the allowlist.
 
 ## Licence
 
-MIT, voir [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
