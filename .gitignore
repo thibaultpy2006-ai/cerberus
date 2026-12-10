@@ -1,0 +1,8 @@
+venv/
+__pycache__/
+*.db
+decoy_host_key*
+.env
+.pytest_cache/
+__pycache__/
+*.pyc
